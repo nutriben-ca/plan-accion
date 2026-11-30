@@ -701,7 +701,7 @@ var ORDEN=['e1','hidparc','hidext','e3','sl'];
 
 /* Muestras médicas: se entregan latas originales de 400 g.
    Costo por lata en US$ (tasa 1.18 US$/€, nov-2026). El costo de MM
-   ya no se digita: es latas/mes × costo de la lata del producto.
+   ya no se digita: es latas por ciclo × costo de la lata del producto.
    Un plan sin producto guardado se valora como el primero de la lista
    (Natal PRO-α), que es lo que el selector mostraba por defecto. */
 var MM_COSTO={
@@ -716,12 +716,13 @@ var MM_COSTO={
 var MM_ORDEN=Object.keys(MM_COSTO);
 function mmProd(v){return (v&&v.producto&&MM_COSTO[v.producto]!=null)?v.producto:MM_ORDEN[0];}
 function mmMensual(v){return v?num(v.cant)*MM_COSTO[mmProd(v)]:0;}
-/* Las MM de la Ruta B1·B2 se dan solo en los ciclos de la ola del médico
-   (mm.ciclos); el resto de planes sigue valorándose a 12 entregas. */
-function mmPeriodos(v){var c=v?(Array.isArray(v.fechas)&&v.fechas.length?v.fechas.length:num(v.ciclos)):0;return c>0?c:12;}
+/* Las MM se programan por ciclo de campo: 10 entregas al año. Las de la
+   Ruta B1·B2 se dan solo en los ciclos de la ola del médico (mm.fechas). */
+var MM_CICLOS=10;
+function mmPeriodos(v){var c=v?(Array.isArray(v.fechas)&&v.fechas.length?v.fechas.length:num(v.ciclos)):0;return c>0?c:MM_CICLOS;}
 function mmAnual(v){return mmMensual(v)*mmPeriodos(v);}
 function mmAnualTxt(v){var m=mmMensual(v);if(!m)return '';
-  var n=mmPeriodos(v);return (num(v.ciclos)>0||(v.fechas&&v.fechas.length))?('Ruta B1·B2: latas por ciclo × '+n+' ciclo'+(n===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))+(v.fechas&&v.fechas.length?' · entregas: '+v.fechas.map(rutaF).join(' y '):'')):('Anual: '+fmt2(m*12));}
+  var n=mmPeriodos(v);return (num(v.ciclos)>0||(v.fechas&&v.fechas.length))?('Ruta B1·B2: latas por ciclo × '+n+' ciclo'+(n===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))+(v.fechas&&v.fechas.length?' · entregas: '+v.fechas.map(rutaF).join(' y '):'')):('Anual ('+MM_CICLOS+' ciclos): '+fmt2(m*MM_CICLOS));}
 /* One to one: varias sesiones por médico en el año. Se guardan en
    oneone.ses=[{id,tema,fecha,monto}]. Los planes viejos (un solo 1:1 con
    tema/fecha/monto sueltos) se leen como una sesión con id '' para que
@@ -774,9 +775,9 @@ var TACTICAS=[
    campos:[['tema','Tema científico','tema'],['fecha','Fecha estimada','date'],
            ['monto','Inversión (US$)','number']]},
   {id:'mm',ic:'🍼',nm:'Muestras médicas',
-   ds:'Entrega mensual de muestras por producto',
-   campos:[['producto','Producto prioritario','producto'],['cant','Latas / mes','number'],
-           ['monto','Costo mensual (US$)','number']]},
+   ds:'Entrega por ciclo de muestras por producto',
+   campos:[['producto','Producto prioritario','producto'],['cant','Latas / ciclo','number'],
+           ['monto','Costo por ciclo (US$)','number']]},
   {id:'material',ic:'📘',nm:'Material promocional',
    ds:'Material científico, apps y apoyos de consulta',
    campos:[['piezas','Piezas a entregar','text'],['monto','Inversión (US$)','number']]}
@@ -1295,7 +1296,7 @@ function renderDetalle(){
     }
     if(t.id==='mm'){
       sugH='<div class="sug"><b>Producto sugerido:</b> '+PROD[a.hueco].n
-        +' &mdash; es donde la muestra convierte volumen en valor. Latas originales de 400 g; el costo mensual es latas &times; costo por lata y se multiplica por 12 para la inversi&oacute;n anual.</div>';
+        +' &mdash; es donde la muestra convierte volumen en valor. Latas originales de 400 g; el costo por ciclo es latas &times; costo por lata y se multiplica por los 10 ciclos del a&ntilde;o para la inversi&oacute;n anual.</div>';
     }
     return '<div class="tac'+(on?' on':'')+'" id="tac-'+t.id+'">'
       +'<div class="tac-h" onclick="toggle(\''+t.id+'\',event)">'
@@ -1511,7 +1512,7 @@ function exportar(){
     'Patrocinio','Evento','Fecha patroc.','US$ patrocinio',
     'Mesa redonda','Mesas (tema)','Sede','Fecha mesa','US$ mesa (se cobra en Mesas)',
     'One to one','Tema 1:1','Fecha 1:1','US$ one to one',
-    'Muestras','Producto MM','Latas/mes','US$ MM mensual','US$ MM anual',
+    'Muestras','Producto MM','Latas/ciclo','US$ MM por ciclo','US$ MM anual',
     'Material','Piezas','US$ material','Solicitudes puntuales','US$ solicitudes',
     'INVERSIÓN ANUAL US$','Notas'];
   var R=cartera.map(function(d){
@@ -3053,7 +3054,7 @@ function clasifica(fecha,anioAlt,anio){
   if(!a)return 'sinf';
   return a===anio?'si':'no';
 }
-function partidasPlan(p,anio){
+function partidasPlan(p,anio,pais){
   var out=[],pa=p.__anio||'';
   /* muestras y material: en el año del plan; si el plan no tiene año, en cualquiera */
   var cAnual=(!anio||!pa||pa===anio)?'si':'no';
@@ -3064,6 +3065,8 @@ function partidasPlan(p,anio){
     var m=t.id==='mm'?mmMensual(v):num(v.monto);if(!m)return;
     if(t.id==='mm'&&Array.isArray(v.fechas)&&v.fechas.length){   /* Ruta B1·B2: una entrega por ciclo de su ola */
       v.fechas.forEach(function(f){out.push({tipo:'mm',monto:m,fecha:f,c:clasifica(f,pa,anio),det:mmProd(v)+' · '+num(v.cant)+' lata'+(num(v.cant)===1?'':'s')});});return;}
+    if(t.id==='mm'&&pa===RUTA_ANIO){   /* una entrega por ciclo, en el mes en que arranca */
+      (RUTA_CIC[pais]||RUTA_CIC['Honduras']).forEach(function(c){out.push({tipo:'mm',monto:m,fecha:c[0],c:clasifica(c[0],pa,anio),det:mmProd(v)+' · '+num(v.cant)+' lata'+(num(v.cant)===1?'':'s')});});return;}
     if(t.id==='mm'){out.push({tipo:'mm',monto:mmAnual(v),rec:true,fecha:'',c:cAnual,det:mmProd(v)});return;}
     if(t.id==='material'){out.push({tipo:'material',monto:m,fecha:'',c:cAnual,det:v.piezas||''});return;}
     if(t.id==='patrocinio'){var e=eventoDe(v),f=fechaPat(v);
@@ -3325,7 +3328,7 @@ function calendarioPresu(anio){
     var k=en[0];
     if(pf&&planPais(k)!==pf)return;
     var mr=k.split('||')[0];
-    partidasPlan(en[1],anio).forEach(function(x){if(x.c==='si')poner(mr,x.fecha,x.monto,x.rec,
+    partidasPlan(en[1],anio,paisMR(mr)).forEach(function(x){if(x.c==='si')poner(mr,x.fecha,x.monto,x.rec,
       {tipo:x.tipo,quien:k.split('||')[1],det:x.det||'',ir:'irPlan(\''+jsq(k)+'\')'});});
   });
   MESAS.forEach(function(m){
@@ -3499,7 +3502,7 @@ function renderPresu(){
    +'<span><i style="background:#1a7a4f"></i>Summits</span></div>'
 
    +'<div class="lect" style="margin-top:16px">Cada gasto cuenta en el a&ntilde;o de su fecha. Los patrocinios usan la fecha del evento, o su a&ntilde;o planificado si a&uacute;n no tiene d&iacute;a. '
-   +'Las muestras (costo mensual &times; 12) y el material son anuales y cuentan en el a&ntilde;o elegido. '
+   +'Las muestras (costo por ciclo &times; 10 ciclos, en el mes en que arranca cada ciclo) y el material son anuales y cuentan en el a&ntilde;o elegido. '
    +'Las mesas redondas se cobran una sola vez en su pesta&ntilde;a, nunca en el plan del m&eacute;dico. '
    +'Mesas y summits se cargan '+($('p-modo').value==='resp'
       ?'completos al MR responsable del evento'
@@ -3530,7 +3533,7 @@ function exportPresu(){
   R.push(['Año:',anio||'Todos los años']);
   R.push(['País:',paisPresu()||'Todos']);
   R.push(['Atribución de mesas y summits:',modo==='resp'?'al MR responsable':'prorrateada por invitados']);
-  R.push(['Muestras médicas:','costo mensual × 12, cuentan en el año elegido']);
+  R.push(['Muestras médicas:','costo por ciclo × 10 ciclos, cuentan en el año elegido']);
   var ws=XLSX.utils.aoa_to_sheet([H].concat(R));
   ws['!cols']=H.map(function(h,i){return {wch:i===0?24:15};});
   var wb=XLSX.utils.book_new();
@@ -4365,46 +4368,66 @@ function renderRuta(){
   h+=rutaPedidoHTML();
   B.innerHTML=h;
 }
-/* Pedido de MM a planta: latas por producto y ciclo de todos los médicos en
-   olas (ancla y segundos productos), tengan o no la plantilla aplicada. */
+/* Pedido de MM a planta. Base: las MM de todos los planes guardados del año
+   (cualquier segmento), una entrega por ciclo. Se suma la sugerencia de la
+   Ruta B1·B2 solo para médicos en olas que aún no tienen MM en su plan. */
+function rutaPlanMM(k){var p=rutaPlan(k),v=p&&p.mm;return v&&v.activo&&num(v.cant)>0?v:null;}
 function rutaPedido(){
   rutaCalc();
-  var out={};
+  var out={},nPlan=0,nRuta=0;
+  function suma(pais,c,prod,n,deRuta){
+    var P=out[pais]=out[pais]||{},R=P[c]=P[c]||{prod:{},ruta:0};
+    R.prod[prod]=(R.prod[prod]||0)+n;if(deRuta)R.ruta+=n;
+  }
   DATA.forEach(function(d){
-    var info=RUTA_M[key(d)];if(!info||info.ola>RUTA_OLAS)return;
-    var o=info.ola,cs=o<5?[2*o-1,2*o]:[9],pais=d.pais==='El Salvador'?'El Salvador':'Honduras';
-    rutaMM(d,info).forEach(function(x){cs.forEach(function(c){
-      var P=out[pais]=out[pais]||{},R=P[c]=P[c]||{};R[x.p]=(R[x.p]||0)+x.c;});});
+    if(d.contacto)return;
+    var k=key(d),pais=d.pais==='El Salvador'?'El Salvador':'Honduras',C=RUTA_CIC[pais],v=rutaPlanMM(k);
+    if(v){
+      nPlan++;
+      var cs=[];
+      if(Array.isArray(v.fechas)&&v.fechas.length)C.forEach(function(c,i){if(v.fechas.indexOf(c[0])!==-1)cs.push(i+1);});
+      else for(var i=1;i<=C.length;i++)cs.push(i);
+      cs.forEach(function(c){suma(pais,c,mmProd(v),num(v.cant),false);});
+      return;
+    }
+    var info=RUTA_M[k];if(!info||info.ola>RUTA_OLAS)return;
+    var L=rutaMM(d,info);if(!L.length)return;
+    nRuta++;
+    var o=info.ola;(o<5?[2*o-1,2*o]:[9]).forEach(function(c){L.forEach(function(x){suma(pais,c,x.p,x.c,true);});});
   });
-  return out;
+  return {q:out,nPlan:nPlan,nRuta:nRuta};
 }
-function rutaPedidoFilas(){
-  var Q=rutaPedido(),F=[];
+function rutaPedidoProds(Q){
+  var usa={};Object.keys(Q).forEach(function(p){Object.keys(Q[p]).forEach(function(c){Object.keys(Q[p][c].prod).forEach(function(x){usa[x]=1;});});});
+  return MM_ORDEN.filter(function(x){return usa[x];});
+}
+function rutaPedidoFilas(X){
+  var Q=(X||rutaPedido()).q,PR=rutaPedidoProds(Q),F=[];
   ['Honduras','El Salvador'].forEach(function(pais){
     Object.keys(Q[pais]||{}).map(Number).sort(function(a,b){return a-b;}).forEach(function(c){
       var R=Q[pais][c],lat=0,usd=0,fila=[pais,'C'+c,RUTA_CIC[pais][c-1][0]];
-      RUTA_PROD.forEach(function(p){var n=R[p[1]]||0;fila.push(n);lat+=n;usd+=n*MM_COSTO[p[1]];});
-      fila.push(lat,Math.round(usd*100)/100);F.push(fila);
+      PR.forEach(function(p){var n=R.prod[p]||0;fila.push(n);lat+=n;usd+=n*MM_COSTO[p];});
+      fila.push(lat,R.ruta,Math.round(usd*100)/100);F.push(fila);
     });
   });
-  return F;
+  return {filas:F,cols:['País','Ciclo','En bodega desde'].concat(PR).concat(['Latas','De ellas, Ruta B1·B2','Costo US$'])};
 }
 function rutaPedidoHTML(){
-  var F=rutaPedidoFilas();if(!F.length)return '';
+  var X=rutaPedido(),T=rutaPedidoFilas(X),F=T.filas,n=T.cols.length;if(!F.length)return '';
   var tot={};
-  var h='<div class="sec"><div class="sec-h"><h3>Pedido de MM a planta &middot; Ruta B1&middot;B2</h3><span class="hint">Todos los visitadores &middot; latas de 400 g que deben estar en bodega al inicio de cada ciclo</span></div><div class="sec-b">'
-    +'<table class="ptab"><thead><tr>'+['País','Ciclo','Entrega desde'].concat(RUTA_PROD.map(function(p){return p[1];})).concat(['Latas','Costo US$'])
-      .map(function(x,i){return '<th style="text-align:'+(i<3?'left':'right')+'">'+x+'</th>';}).join('')+'</tr></thead><tbody>'
+  return '<div class="sec"><div class="sec-h"><h3>Pedido de MM a planta '+RUTA_ANIO+'</h3><span class="hint">Todos los visitadores y segmentos &middot; latas de 400 g que deben estar en bodega al inicio de cada ciclo</span></div><div class="sec-b">'
+    +'<div style="overflow-x:auto"><table class="ptab"><thead><tr>'+T.cols.map(function(x,i){return '<th style="text-align:'+(i<3?'left':'right')+'">'+esc(x)+'</th>';}).join('')+'</tr></thead><tbody>'
     +F.map(function(r){
-      var t=tot[r[0]]=tot[r[0]]||[0,0,0,0,0];for(var i=0;i<5;i++)t[i]+=r[3+i];
-      return '<tr>'+r.map(function(x,i){return '<td style="text-align:'+(i<3?'left':'right')+'">'+(i===2?rutaF(x):i===7?fmt2(x):esc(x))+'</td>';}).join('')+'</tr>';
+      var t=tot[r[0]]=tot[r[0]]||[];for(var i=3;i<n;i++)t[i-3]=(t[i-3]||0)+r[i];
+      return '<tr>'+r.map(function(x,i){return '<td style="text-align:'+(i<3?'left':'right')+'">'+(i===2?rutaF(x):i===n-1?fmt2(x):esc(x))+'</td>';}).join('')+'</tr>';
     }).join('')
     +Object.keys(tot).map(function(p){var t=tot[p];
       return '<tr style="font-weight:700;background:var(--bg)"><td style="text-align:left" colspan="3">Total '+esc(p)+' '+RUTA_ANIO+'</td>'
-        +t.map(function(x,i){return '<td style="text-align:right">'+(i===4?fmt2(x):x)+'</td>';}).join('')+'</tr>';}).join('')
-    +'</tbody></table>'
-    +'<div style="font-size:11px;color:var(--t3);margin-top:8px">Incluye el producto ancla y los segundos productos sugeridos. Solo cubre la Ruta B1&middot;B2: las MM de los dem&aacute;s planes siguen en Presupuesto. Cambia si se actualiza la encuesta o se fijan olas distintas.</div></div></div>';
-  return h;
+        +t.map(function(x,i){return '<td style="text-align:right">'+(i===t.length-1?fmt2(x):x)+'</td>';}).join('')+'</tr>';}).join('')
+    +'</tbody></table></div>'
+    +'<div style="font-size:11px;color:var(--t3);margin-top:8px">Base: las MM de los '+X.nPlan+' planes '+RUTA_ANIO+' guardados, una entrega por ciclo. '
+    +'Se suma la sugerencia de la Ruta B1&middot;B2 solo para '+X.nRuta+' m&eacute;dicos en olas que a&uacute;n no tienen MM en su plan, en los ciclos de su ola. '
+    +'Cambia cada vez que se guarda un plan.</div></div></div>';
 }
 function bannerRuta(d){
   if(ANIO_PLAN!==RUTA_ANIO||d.contacto)return '';
@@ -4430,7 +4453,7 @@ function exportRuta(){
     });
   var wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([H].concat(R));
   XLSX.utils.book_append_sheet(wb,ws,'Ruta B1-B2');
-  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['País','Ciclo','Entrega desde'].concat(RUTA_PROD.map(function(p){return p[1];})).concat(['Latas','Costo US$'])].concat(rutaPedidoFilas())),'Pedido MM a planta');
+  XLSX.utils.book_append_sheet(wb,(function(){var T=rutaPedidoFilas();return XLSX.utils.aoa_to_sheet([T.cols].concat(T.filas));})(),'Pedido MM a planta');
   XLSX.writeFile(wb,'Ruta_B1B2_'+mr.replace(/\s+/g,'_')+'_'+RUTA_ANIO+'.xlsx');
   toast('Excel generado');
 }
