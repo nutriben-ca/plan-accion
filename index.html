@@ -718,10 +718,10 @@ function mmProd(v){return (v&&v.producto&&MM_COSTO[v.producto]!=null)?v.producto
 function mmMensual(v){return v?num(v.cant)*MM_COSTO[mmProd(v)]:0;}
 /* Las MM de la Ruta B1·B2 se dan solo en los ciclos de la ola del médico
    (mm.ciclos); el resto de planes sigue valorándose a 12 entregas. */
-function mmPeriodos(v){var c=v?num(v.ciclos):0;return c>0?c:12;}
+function mmPeriodos(v){var c=v?(Array.isArray(v.fechas)&&v.fechas.length?v.fechas.length:num(v.ciclos)):0;return c>0?c:12;}
 function mmAnual(v){return mmMensual(v)*mmPeriodos(v);}
 function mmAnualTxt(v){var m=mmMensual(v);if(!m)return '';
-  return num(v.ciclos)>0?('Ruta B1·B2: latas por ciclo × '+num(v.ciclos)+' ciclo'+(num(v.ciclos)===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))):('Anual: '+fmt2(m*12));}
+  var n=mmPeriodos(v);return (num(v.ciclos)>0||(v.fechas&&v.fechas.length))?('Ruta B1·B2: latas por ciclo × '+n+' ciclo'+(n===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))+(v.fechas&&v.fechas.length?' · entregas: '+v.fechas.map(rutaF).join(' y '):'')):('Anual: '+fmt2(m*12));}
 /* One to one: varias sesiones por médico en el año. Se guardan en
    oneone.ses=[{id,tema,fecha,monto}]. Los planes viejos (un solo 1:1 con
    tema/fecha/monto sueltos) se leen como una sesión con id '' para que
@@ -3062,6 +3062,8 @@ function partidasPlan(p,anio){
     if(t.id==='oneone'){ooSes(v).forEach(function(x){var mo=num(x.monto);
       if(mo)out.push({tipo:'oneone',monto:mo,fecha:x.fecha||'',c:clasifica(x.fecha,pa,anio),det:x.tema||''});});return;}
     var m=t.id==='mm'?mmMensual(v):num(v.monto);if(!m)return;
+    if(t.id==='mm'&&Array.isArray(v.fechas)&&v.fechas.length){   /* Ruta B1·B2: una entrega por ciclo de su ola */
+      v.fechas.forEach(function(f){out.push({tipo:'mm',monto:m,fecha:f,c:clasifica(f,pa,anio),det:mmProd(v)+' · '+num(v.cant)+' lata'+(num(v.cant)===1?'':'s')});});return;}
     if(t.id==='mm'){out.push({tipo:'mm',monto:mmAnual(v),rec:true,fecha:'',c:cAnual,det:mmProd(v)});return;}
     if(t.id==='material'){out.push({tipo:'material',monto:m,fecha:'',c:cAnual,det:v.piezas||''});return;}
     if(t.id==='patrocinio'){var e=eventoDe(v),f=fechaPat(v);
@@ -4192,14 +4194,14 @@ function rutaPasos(pais,ola){
     {c:n1+' · S3',w:s[2],t:'Almuerzo o coffee break en consultorio',d:'Con secretaria y enfermera: son quienes entregan las tarjetas a las madres. B1 almuerzo, B2 coffee break.'},
     {c:n1+' · S4',w:s[3],t:'Visita de conteo',d:'Pacientes registrados con su código, reposición de MM y compromiso concreto si va en cero.'},
     {c:n1+' · S5',w:s[4],t:'Evento de apertura del grupo',d:'Cena con speaker por sede, B1 y B2 juntos. Revisita a los 7 días.'}];
-  var out={oo:dia(s[1],2),alm:dia(s[2],2),ap:dia(s[4],3),ci:'',nc:1,ini:c1[0],fin:c2[1]};
+  var out={oo:dia(s[1],2),alm:dia(s[2],2),ap:dia(s[4],3),ci:'',nc:1,ini:c1[0],fin:c2[1],mmf:[c1[0]]};
   if(ola<5){
     var t=[sem(c2,0),sem(c2,2),sem(c2,3),sem(c2,4,true)];
     P.push({c:n2+' · S1',w:t[0],t:'Revisita posevento',d:'Entrega de la MM del segundo ciclo y repaso del compromiso.'},
       {c:n2+' · S3',w:t[1],t:'Taller de cierre del grupo',d:'Formato práctico con casos clínicos. Va todo el grupo, sin condicionarlo a recetas.'},
       {c:n2+' · S4',w:t[2],t:'Visita de cierre',d:'Conteo final y segundo producto prioritario.'},
       {c:n2+' · S5',w:t[3],t:'Conteo congelado',d:'Sin visita programada. El resultado se decide en la RDC ('+(RUTA_RDC[pais]||RUTA_RDC['Honduras'])[ola]+') con Cuponera y Close Up.'});
-    out.ci=dia(t[1],3);out.nc=2;
+    out.ci=dia(t[1],3);out.nc=2;out.mmf=[c1[0],c2[0]];
   }else{
     P.push({c:n2,w:{ini:rutaD(c2[0]),fin:rutaD(c2[1])},t:'Visita de cierre y conteo',d:'Ola corta: el cierre va en C10. El resultado se decide en la RDC C1 de 2028.'});
   }
@@ -4241,7 +4243,7 @@ function rutaAplicar(k,callado){
     }
     p.oneone.activo=true;
     if(mm.length&&!(p.mm&&p.mm.activo&&num(p.mm.cant))){
-      p.mm={activo:true,producto:mm[0].p,cant:String(mm[0].c),ciclos:S.nc};
+      p.mm={activo:true,producto:mm[0].p,cant:String(mm[0].c),ciclos:S.nc,fechas:S.mmf};
       p.mm.monto=String(Math.round(mmMensual(p.mm)*100)/100);
     }
     p.solicitudes=p.solicitudes||[];
@@ -4360,7 +4362,49 @@ function renderRuta(){
         +' <span style="font-size:11px;color:var(--t3)">('+G.filter(function(d){return d.seg==='B1';}).length+' B1, '+G.filter(function(d){return d.seg==='B2';}).length+' B2)</span><br>'
         +bot('ap',S.ap,'Evento de apertura')+bot('ci',S.ci,'Taller de cierre')+'</div>';
     }).join('')+'</div></div>';
+  h+=rutaPedidoHTML();
   B.innerHTML=h;
+}
+/* Pedido de MM a planta: latas por producto y ciclo de todos los médicos en
+   olas (ancla y segundos productos), tengan o no la plantilla aplicada. */
+function rutaPedido(){
+  rutaCalc();
+  var out={};
+  DATA.forEach(function(d){
+    var info=RUTA_M[key(d)];if(!info||info.ola>RUTA_OLAS)return;
+    var o=info.ola,cs=o<5?[2*o-1,2*o]:[9],pais=d.pais==='El Salvador'?'El Salvador':'Honduras';
+    rutaMM(d,info).forEach(function(x){cs.forEach(function(c){
+      var P=out[pais]=out[pais]||{},R=P[c]=P[c]||{};R[x.p]=(R[x.p]||0)+x.c;});});
+  });
+  return out;
+}
+function rutaPedidoFilas(){
+  var Q=rutaPedido(),F=[];
+  ['Honduras','El Salvador'].forEach(function(pais){
+    Object.keys(Q[pais]||{}).map(Number).sort(function(a,b){return a-b;}).forEach(function(c){
+      var R=Q[pais][c],lat=0,usd=0,fila=[pais,'C'+c,RUTA_CIC[pais][c-1][0]];
+      RUTA_PROD.forEach(function(p){var n=R[p[1]]||0;fila.push(n);lat+=n;usd+=n*MM_COSTO[p[1]];});
+      fila.push(lat,Math.round(usd*100)/100);F.push(fila);
+    });
+  });
+  return F;
+}
+function rutaPedidoHTML(){
+  var F=rutaPedidoFilas();if(!F.length)return '';
+  var tot={};
+  var h='<div class="sec"><div class="sec-h"><h3>Pedido de MM a planta &middot; Ruta B1&middot;B2</h3><span class="hint">Todos los visitadores &middot; latas de 400 g que deben estar en bodega al inicio de cada ciclo</span></div><div class="sec-b">'
+    +'<table class="ptab"><thead><tr>'+['País','Ciclo','Entrega desde'].concat(RUTA_PROD.map(function(p){return p[1];})).concat(['Latas','Costo US$'])
+      .map(function(x,i){return '<th style="text-align:'+(i<3?'left':'right')+'">'+x+'</th>';}).join('')+'</tr></thead><tbody>'
+    +F.map(function(r){
+      var t=tot[r[0]]=tot[r[0]]||[0,0,0,0,0];for(var i=0;i<5;i++)t[i]+=r[3+i];
+      return '<tr>'+r.map(function(x,i){return '<td style="text-align:'+(i<3?'left':'right')+'">'+(i===2?rutaF(x):i===7?fmt2(x):esc(x))+'</td>';}).join('')+'</tr>';
+    }).join('')
+    +Object.keys(tot).map(function(p){var t=tot[p];
+      return '<tr style="font-weight:700;background:var(--bg)"><td style="text-align:left" colspan="3">Total '+esc(p)+' '+RUTA_ANIO+'</td>'
+        +t.map(function(x,i){return '<td style="text-align:right">'+(i===4?fmt2(x):x)+'</td>';}).join('')+'</tr>';}).join('')
+    +'</tbody></table>'
+    +'<div style="font-size:11px;color:var(--t3);margin-top:8px">Incluye el producto ancla y los segundos productos sugeridos. Solo cubre la Ruta B1&middot;B2: las MM de los dem&aacute;s planes siguen en Presupuesto. Cambia si se actualiza la encuesta o se fijan olas distintas.</div></div></div>';
+  return h;
 }
 function bannerRuta(d){
   if(ANIO_PLAN!==RUTA_ANIO||d.contacto)return '';
@@ -4386,6 +4430,7 @@ function exportRuta(){
     });
   var wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([H].concat(R));
   XLSX.utils.book_append_sheet(wb,ws,'Ruta B1-B2');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['País','Ciclo','Entrega desde'].concat(RUTA_PROD.map(function(p){return p[1];})).concat(['Latas','Costo US$'])].concat(rutaPedidoFilas())),'Pedido MM a planta');
   XLSX.writeFile(wb,'Ruta_B1B2_'+mr.replace(/\s+/g,'_')+'_'+RUTA_ANIO+'.xlsx');
   toast('Excel generado');
 }
