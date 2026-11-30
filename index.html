@@ -718,11 +718,22 @@ function mmProd(v){return (v&&v.producto&&MM_COSTO[v.producto]!=null)?v.producto
 function mmMensual(v){return v?num(v.cant)*MM_COSTO[mmProd(v)]:0;}
 /* Las MM se programan por ciclo de campo: 10 entregas al año. Las de la
    Ruta B1·B2 se dan solo en los ciclos de la ola del médico (mm.fechas). */
-var MM_CICLOS=10;
+var MM_CICLOS=10,MM_DIAS_CICLO=25;
+/* El ciclo 10 es corto: recibe las latas en proporción a sus días hábiles
+   (HN 9 de 25, SV 7 de 25), redondeadas a latas enteras por médico. */
+function mmHabiles(c){var a=rutaD(c[0]),b=rutaD(c[1]),n=0;for(;a<=b;a.setDate(a.getDate()+1)){var w=a.getDay();if(w!==0&&w!==6)n++;}return n;}
+function mmLatasC10(v,pais){var C=RUTA_CIC[pais]||RUTA_CIC['Honduras'];
+  return Math.round(num(v&&v.cant)*Math.min(1,mmHabiles(C[9])/MM_DIAS_CICLO));}
+function mmEnRuta(v){return !!v&&((Array.isArray(v.fechas)&&v.fechas.length>0)||num(v.ciclos)>0);}
 function mmPeriodos(v){var c=v?(Array.isArray(v.fechas)&&v.fechas.length?v.fechas.length:num(v.ciclos)):0;return c>0?c:MM_CICLOS;}
-function mmAnual(v){return mmMensual(v)*mmPeriodos(v);}
+/* Sin país se asume Honduras; presupuesto y pedido a planta sí pasan el país. */
+function mmAnual(v,pais){
+  if(!v)return 0;
+  if(mmEnRuta(v))return mmMensual(v)*mmPeriodos(v);
+  return MM_COSTO[mmProd(v)]*(num(v.cant)*(MM_CICLOS-1)+mmLatasC10(v,pais));
+}
 function mmAnualTxt(v){var m=mmMensual(v);if(!m)return '';
-  var n=mmPeriodos(v);return (num(v.ciclos)>0||(v.fechas&&v.fechas.length))?('Ruta B1·B2: latas por ciclo × '+n+' ciclo'+(n===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))+(v.fechas&&v.fechas.length?' · entregas: '+v.fechas.map(rutaF).join(' y '):'')):('Anual ('+MM_CICLOS+' ciclos): '+fmt2(m*MM_CICLOS));}
+  var n=mmPeriodos(v);return mmEnRuta(v)?('Ruta B1·B2: latas por ciclo × '+n+' ciclo'+(n===1?'':'s')+' de su ola = '+fmt2(mmAnual(v))+(v.fechas&&v.fechas.length?' · entregas: '+v.fechas.map(rutaF).join(' y '):'')):('Anual: 9 ciclos completos + '+mmLatasC10(v)+' lata'+(mmLatasC10(v)===1?'':'s')+' en el ciclo 10 (corto) = '+fmt2(mmAnual(v)));}
 /* One to one: varias sesiones por médico en el año. Se guardan en
    oneone.ses=[{id,tema,fecha,monto}]. Los planes viejos (un solo 1:1 con
    tema/fecha/monto sueltos) se leen como una sesión con id '' para que
@@ -1296,7 +1307,7 @@ function renderDetalle(){
     }
     if(t.id==='mm'){
       sugH='<div class="sug"><b>Producto sugerido:</b> '+PROD[a.hueco].n
-        +' &mdash; es donde la muestra convierte volumen en valor. Latas originales de 400 g; el costo por ciclo es latas &times; costo por lata y se multiplica por los 10 ciclos del a&ntilde;o para la inversi&oacute;n anual.</div>';
+        +' &mdash; es donde la muestra convierte volumen en valor. Latas originales de 400 g; el costo por ciclo es latas &times; costo por lata; el a&ntilde;o son 9 ciclos completos m&aacute;s el ciclo 10, que es corto y recibe las latas en proporci&oacute;n a sus d&iacute;as h&aacute;biles.</div>';
     }
     return '<div class="tac'+(on?' on':'')+'" id="tac-'+t.id+'">'
       +'<div class="tac-h" onclick="toggle(\''+t.id+'\',event)">'
@@ -1524,7 +1535,7 @@ function exportar(){
       act('patrocinio'),(act('patrocinio')?(eventoDe(p.patrocinio)?eventoDe(p.patrocinio).nombre:(p.patrocinio.evento||'')):''),(act('patrocinio')?fechaPat(p.patrocinio):''),num(g('patrocinio','monto')),
       (mesasDe(key(d)).length?'Sí':act('mesa')),mesasDe(key(d)).map(function(m){return m.tema;}).join(' | '),mesasDe(key(d)).map(function(m){return m.sede;}).join(' | '),mesasDe(key(d)).map(function(m){return m.fecha;}).join(' | '),0,
       (act('oneone')&&ooSes(p.oneone).length>1?'Sí ('+ooSes(p.oneone).length+')':act('oneone')),(act('oneone')?ooSes(p.oneone).map(function(x){return x.tema;}).join(' | '):''),(act('oneone')?ooSes(p.oneone).map(function(x){return x.fecha;}).join(' | '):''),(act('oneone')?ooTotal(p.oneone):0),
-      act('mm'),(act('mm')?mmProd(p.mm):g('mm','producto')),num(g('mm','cant')),(act('mm')?Math.round(mmMensual(p.mm)*100)/100:0),(act('mm')?Math.round(mmAnual(p.mm)*100)/100:0),
+      act('mm'),(act('mm')?mmProd(p.mm):g('mm','producto')),num(g('mm','cant')),(act('mm')?Math.round(mmMensual(p.mm)*100)/100:0),(act('mm')?Math.round(mmAnual(p.mm,d.pais)*100)/100:0),
       act('material'),g('material','piezas'),num(g('material','monto')),
       (p.solicitudes||[]).length,totalSol(p),
       totalPlan(p),p.notas||''];
@@ -3066,7 +3077,9 @@ function partidasPlan(p,anio,pais){
     if(t.id==='mm'&&Array.isArray(v.fechas)&&v.fechas.length){   /* Ruta B1·B2: una entrega por ciclo de su ola */
       v.fechas.forEach(function(f){out.push({tipo:'mm',monto:m,fecha:f,c:clasifica(f,pa,anio),det:mmProd(v)+' · '+num(v.cant)+' lata'+(num(v.cant)===1?'':'s')});});return;}
     if(t.id==='mm'&&pa===RUTA_ANIO){   /* una entrega por ciclo, en el mes en que arranca */
-      (RUTA_CIC[pais]||RUTA_CIC['Honduras']).forEach(function(c){out.push({tipo:'mm',monto:m,fecha:c[0],c:clasifica(c[0],pa,anio),det:mmProd(v)+' · '+num(v.cant)+' lata'+(num(v.cant)===1?'':'s')});});return;}
+      (RUTA_CIC[pais]||RUTA_CIC['Honduras']).forEach(function(c,i){
+        var n=i===9?mmLatasC10(v,pais):num(v.cant);if(!n)return;
+        out.push({tipo:'mm',monto:n*MM_COSTO[mmProd(v)],fecha:c[0],c:clasifica(c[0],pa,anio),det:mmProd(v)+' · C'+(i+1)+' · '+n+' lata'+(n===1?'':'s')});});return;}
     if(t.id==='mm'){out.push({tipo:'mm',monto:mmAnual(v),rec:true,fecha:'',c:cAnual,det:mmProd(v)});return;}
     if(t.id==='material'){out.push({tipo:'material',monto:m,fecha:'',c:cAnual,det:v.piezas||''});return;}
     if(t.id==='patrocinio'){var e=eventoDe(v),f=fechaPat(v);
@@ -3502,7 +3515,7 @@ function renderPresu(){
    +'<span><i style="background:#1a7a4f"></i>Summits</span></div>'
 
    +'<div class="lect" style="margin-top:16px">Cada gasto cuenta en el a&ntilde;o de su fecha. Los patrocinios usan la fecha del evento, o su a&ntilde;o planificado si a&uacute;n no tiene d&iacute;a. '
-   +'Las muestras (costo por ciclo &times; 10 ciclos, en el mes en que arranca cada ciclo) y el material son anuales y cuentan en el a&ntilde;o elegido. '
+   +'Las muestras (una entrega por ciclo, en el mes en que arranca; el ciclo 10 en proporci&oacute;n a sus d&iacute;as h&aacute;biles) y el material son anuales y cuentan en el a&ntilde;o elegido. '
    +'Las mesas redondas se cobran una sola vez en su pesta&ntilde;a, nunca en el plan del m&eacute;dico. '
    +'Mesas y summits se cargan '+($('p-modo').value==='resp'
       ?'completos al MR responsable del evento'
@@ -3533,7 +3546,7 @@ function exportPresu(){
   R.push(['Año:',anio||'Todos los años']);
   R.push(['País:',paisPresu()||'Todos']);
   R.push(['Atribución de mesas y summits:',modo==='resp'?'al MR responsable':'prorrateada por invitados']);
-  R.push(['Muestras médicas:','costo por ciclo × 10 ciclos, cuentan en el año elegido']);
+  R.push(['Muestras médicas:','una entrega por ciclo; el ciclo 10 en proporción a sus días hábiles']);
   var ws=XLSX.utils.aoa_to_sheet([H].concat(R));
   ws['!cols']=H.map(function(h,i){return {wch:i===0?24:15};});
   var wb=XLSX.utils.book_new();
@@ -4387,7 +4400,7 @@ function rutaPedido(){
       var cs=[];
       if(Array.isArray(v.fechas)&&v.fechas.length)C.forEach(function(c,i){if(v.fechas.indexOf(c[0])!==-1)cs.push(i+1);});
       else for(var i=1;i<=C.length;i++)cs.push(i);
-      cs.forEach(function(c){suma(pais,c,mmProd(v),num(v.cant),false);});
+      cs.forEach(function(c){var n=(c===10&&!mmEnRuta(v))?mmLatasC10(v,pais):num(v.cant);if(n)suma(pais,c,mmProd(v),n,false);});
       return;
     }
     var info=RUTA_M[k];if(!info||info.ola>RUTA_OLAS)return;
@@ -4425,7 +4438,7 @@ function rutaPedidoHTML(){
       return '<tr style="font-weight:700;background:var(--bg)"><td style="text-align:left" colspan="3">Total '+esc(p)+' '+RUTA_ANIO+'</td>'
         +t.map(function(x,i){return '<td style="text-align:right">'+(i===t.length-1?fmt2(x):x)+'</td>';}).join('')+'</tr>';}).join('')
     +'</tbody></table></div>'
-    +'<div style="font-size:11px;color:var(--t3);margin-top:8px">Base: las MM de los '+X.nPlan+' planes '+RUTA_ANIO+' guardados, una entrega por ciclo. '
+    +'<div style="font-size:11px;color:var(--t3);margin-top:8px">Base: las MM de los '+X.nPlan+' planes '+RUTA_ANIO+' guardados, una entrega por ciclo; el ciclo 10 es corto y lleva las latas en proporci&oacute;n a sus d&iacute;as h&aacute;biles. '
     +'Se suma la sugerencia de la Ruta B1&middot;B2 solo para '+X.nRuta+' m&eacute;dicos en olas que a&uacute;n no tienen MM en su plan, en los ciclos de su ola. '
     +'Cambia cada vez que se guarda un plan.</div></div></div>';
 }
