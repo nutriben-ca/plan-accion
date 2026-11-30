@@ -4154,7 +4154,8 @@ function rutaCalc(){
   Object.keys(por).forEach(function(mr){
     var L=por[mr],cupo=[0,0,0,0,0,0],libres=[];
     L.forEach(function(d){
-      var pl=rutaPlan(key(d)),o=pl&&pl.ruta?+pl.ruta.ola:0;
+      var pl=rutaPlan(key(d)),r=pl&&pl.ruta,o=r?+r.ola:0;
+      if(r&&r.excl){M[key(d)]={ola:-1,excl:true,motivo:r.motivo||''};return;}   /* el visitador lo sacó de la ruta */
       if(o>=1&&o<=RUTA_OLAS){M[key(d)]={ola:o,fija:true};cupo[o]++;}else libres.push(d);
     });
     libres.sort(function(a,b){return rutaGrupo(a)-rutaGrupo(b)||rutaCapt(b)-rutaCapt(a)||(b.score||0)-(a.score||0);});
@@ -4165,17 +4166,18 @@ function rutaCalc(){
       M[key(d)]={ola:o};cupo[o]++;
     });
     /* MM en Tier 3: solo la mitad con mayor Rx capturable */
-    var t3=L.filter(function(d){return d.tier==='TIER 3'&&M[key(d)].ola<=RUTA_OLAS;})
+    var t3=L.filter(function(d){return d.tier==='TIER 3'&&rutaEn(M[key(d)].ola);})
       .sort(function(a,b){return rutaCapt(b)-rutaCapt(a);});
     t3.forEach(function(d,i){M[key(d)].mm3=i<Math.ceil(t3.length/2);});
   });
   RUTA_M=M;return M;
 }
 function rutaOla(k){var x=RUTA_M[k];return x?x.ola:0;}
+function rutaEn(o){return o>=1&&o<=RUTA_OLAS;}
 function rutaTag(k){
   if(ANIO_PLAN!==RUTA_ANIO)return '';
   var o=rutaOla(k);if(!o)return '';
-  return ' <span class="tag-an" style="font-size:8.5px;padding:1px 5px">'+(o>RUTA_OLAS?'RESERVA':'OLA '+o)+'</span>';
+  return ' <span class="tag-an'+(o<0?' fuera':'')+'" style="font-size:8.5px;padding:1px 5px">'+(o<0?'NO APLICA':o>RUTA_OLAS?'RESERVA':'OLA '+o)+'</span>';
 }
 function rutaAncla(d){
   var L=RUTA_PROD.map(function(p,i){return {k:p[0],n:p[1],v:d[p[0]]||0,i:i};})
@@ -4210,7 +4212,8 @@ function rutaPasos(pais,ola){
     {c:n1+' · S3',w:s[2],t:'Almuerzo o coffee break en consultorio',d:'Con secretaria y enfermera: son quienes entregan las tarjetas a las madres. B1 almuerzo, B2 coffee break.'},
     {c:n1+' · S4',w:s[3],t:'Visita de conteo',d:'Pacientes registrados con su código, reposición de MM y compromiso concreto si va en cero.'},
     {c:n1+' · S5',w:s[4],t:'Evento de apertura del grupo',d:'Cena con speaker por sede, B1 y B2 juntos. Revisita a los 7 días.'}];
-  var out={oo:dia(s[1],2),alm:dia(s[2],2),ap:dia(s[4],3),ci:'',nc:1,ini:c1[0],fin:c2[1],mmf:[c1[0]]};
+  var out={oo:dia(s[1],2),alm:dia(s[2],2),ap:dia(s[4],3),ci:'',nc:1,ini:c1[0],fin:c2[1],mmf:[c1[0]],
+    ooD:[0,1,2,3,4].map(function(n){return dia(s[1],n);}),almD:[0,1,2,3,4].map(function(n){return dia(s[2],n);})};
   if(ola<5){
     var t=[sem(c2,0),sem(c2,2),sem(c2,3),sem(c2,4,true)];
     P.push({c:n2+' · S1',w:t[0],t:'Revisita posevento',d:'Entrega de la MM del segundo ciclo y repaso del compromiso.'},
@@ -4242,13 +4245,16 @@ function rutaChip(ok,txt){
   return '<span style="display:inline-block;margin:1px 3px 1px 0;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:700;'
     +(ok?'background:var(--ok-bg);color:var(--ok)':'background:var(--bg);color:var(--t3)')+'">'+(ok?'&#10003; ':'')+txt+'</span>';
 }
-function rutaAplicar(k,callado){
+function rutaAplicar(k,callado,olaF){
   rutaCalc();
   var d=byKey(k),info=RUTA_M[k];
-  if(!d||!info||info.ola>RUTA_OLAS)return false;
+  if(!d||!info||info.excl||(!olaF&&!rutaEn(info.ola)))return false;
   if(ANIO_PLAN!==RUTA_ANIO){toast('Cambia primero a Plan del año '+RUTA_ANIO);return false;}
   if(cur&&key(cur)===k&&cambiosSinGuardar()){toast('Guarda primero el plan abierto de '+d.n);return false;}
-  var o=info.ola,S=rutaPasos(d.pais,o),an=rutaAncla(d),mm=rutaMM(d,info);
+  var o=olaF||info.ola,S=rutaPasos(d.pais,o),an=rutaAncla(d),mm=rutaMM(d,info);
+  /* reparte one to one y almuerzos en los cinco días de su semana, según el lugar del médico en la lista */
+  var pos=Math.max(0,rutaLista(d.mr,o).map(key).indexOf(k));
+  S.oo=S.ooD[pos%5];S.alm=S.almD[(pos+2)%5];
   guardaPlanDe(k,function(p){
     p.ruta={ola:o,ancla:an.n,mm:mm,aplicado:hoyISO()};
     p.oneone=p.oneone||{activo:false};ooNorm(p.oneone);
@@ -4269,8 +4275,53 @@ function rutaAplicar(k,callado){
         id:'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,6)});
     if(!p.objetivo)p.objetivo='Ruta Ola '+o+': posicionar '+an.n+' y lograr registros de pacientes con su código en la Cuponera';
   });
-  if(!callado){toast('Plantilla aplicada a '+d.n);renderRuta();}
+  if(!callado){toast('Plantilla aplicada a '+d.n);renderList();renderRuta();}
   return true;
+}
+/* Sacar a un médico de la ruta (no aplica) y reponerlo con un suplente */
+function rutaExcluir(k){
+  var d=byKey(k);if(!d)return;
+  if(ANIO_PLAN!==RUTA_ANIO){toast('Cambia primero a Plan del año '+RUTA_ANIO);return;}
+  if(cur&&key(cur)===k&&cambiosSinGuardar()){toast('Guarda primero el plan abierto de '+d.n);return;}
+  var m=prompt('¿Por qué '+d.n+' no aplica a la ruta? (ya no atiende, no receta fórmulas, lo trabaja la competencia…)','');
+  if(m===null)return;
+  guardaPlanDe(k,function(p){p.ruta={ola:0,excl:true,motivo:String(m).trim().slice(0,140),fecha:hoyISO()};});
+  toast(d.n+' salió de la ruta. Entra el siguiente de la lista.');renderList();renderRuta();
+}
+function rutaReincorporar(k){
+  var d=byKey(k);if(!d)return;
+  if(ANIO_PLAN!==RUTA_ANIO){toast('Cambia primero a Plan del año '+RUTA_ANIO);return;}
+  guardaPlanDe(k,function(p){delete p.ruta;});
+  toast(d.n+' volvió a la ruta');renderList();renderRuta();
+}
+function rutaSuplentes(mr,o){
+  return DATA.filter(function(d){var i=RUTA_M[key(d)];return d.mr===mr&&i&&!i.fija&&!i.excl&&i.ola>o;})
+    .sort(function(a,b){return rutaGrupo(a)-rutaGrupo(b)||rutaCapt(b)-rutaCapt(a)||(b.score||0)-(a.score||0);}).slice(0,3);
+}
+function rutaSubir(k,o){
+  var d=byKey(k);if(!d)return;
+  if(!confirm('Se traerá a '+d.n+' a la Ola '+o+' y se le aplicará la plantilla. ¿Continuar?'))return;
+  rutaAplicar(k,false,o);
+}
+/* Fechas por médico: se leen de su plan y se pueden mover desde aquí */
+var RUTA_OPEN={};
+function rutaVer(k){RUTA_OPEN[k]=!RUTA_OPEN[k];renderRuta();}
+function rutaFechas(d,o){
+  var k=key(d),p=rutaPlan(k),S=rutaPasos(d.pais,o);
+  var oo=p&&p.oneone&&p.oneone.activo?ooSes(p.oneone).filter(function(x){return +x.ruta===o;})[0]:null;
+  var al=p?(p.solicitudes||[]).filter(function(x){return +x.ruta===o;})[0]:null;
+  var me=mesasDe(k);
+  function mesa(t){return me.filter(function(m){return String(m.id).indexOf('ruta'+RUTA_ANIO+'-o'+o+'-'+t+'-')===0;})[0]||null;}
+  return {S:S,oo:oo,al:al,ap:mesa('ap'),ci:mesa('ci')};
+}
+function rutaFecha(k,tipo,o,val){
+  if(ANIO_PLAN!==RUTA_ANIO){toast('Cambia primero a Plan del año '+RUTA_ANIO);return;}
+  if(cur&&key(cur)===k&&cambiosSinGuardar()){toast('Guarda primero el plan abierto');renderRuta();return;}
+  guardaPlanDe(k,function(p){
+    if(tipo==='oo'&&p.oneone)ooSes(p.oneone).forEach(function(x){if(+x.ruta===o)x.fecha=val;});
+    if(tipo==='alm')(p.solicitudes||[]).forEach(function(x){if(+x.ruta===o)x.fecha=val;});
+  });
+  toast('Fecha guardada');renderRuta();
 }
 function rutaAplicarOla(){
   var mr=$('r-mr').value,o=+$('r-ola').value;
@@ -4319,16 +4370,19 @@ function renderRuta(){
   rutaCalc();
   var pais=paisMR(mr)||'Honduras',S=rutaPasos(pais,o),L=rutaLista(mr,o),hoy2=hoyISO();
   var mios=DATA.filter(function(d){return d.mr===mr&&rutaOla(key(d));});
-  var enOlas=mios.filter(function(d){return rutaOla(key(d))<=RUTA_OLAS;}).length,res=mios.length-enOlas;
+  var enOlas=mios.filter(function(d){return rutaEn(rutaOla(key(d)));}).length;
+  var res=mios.filter(function(d){return rutaOla(key(d))>RUTA_OLAS;}).length;
+  var excl=mios.filter(function(d){return rutaOla(key(d))<0;});
   var apl=L.filter(function(d){return rutaEstado(d,o).ap;}).length;
   $('r-cnt').textContent=L.length+' médico'+(L.length===1?'':'s')+' · '+apl+' con plantilla';
+  var th=function(cols,der){return '<thead><tr>'+cols.map(function(x,i){return '<th style="text-align:'+(der&&der.indexOf(i)!==-1?'right':'left')+'">'+x+'</th>';}).join('')+'</tr></thead>';};
   var h='';
   if(ANIO_PLAN!==RUTA_ANIO)h+='<div class="warn-v" style="margin-bottom:12px">Est&aacute;s viendo el plan '+esc(ANIO_PLAN)
     +'. La Ruta escribe en los planes '+RUTA_ANIO+'. <a style="cursor:pointer;font-weight:700;text-decoration:underline" onclick="cambiaAnio(\''+RUTA_ANIO+'\');renderRuta()">Cambiar a '+RUTA_ANIO+'</a></div>';
   h+='<div class="sec"><div class="sec-h"><h3>'+esc(mr)+' &middot; Ola '+o+' &middot; ciclos '+rutaCiclos(o)+' &middot; '+rutaF(S.ini)+' al '+rutaF(S.fin)+' de '+RUTA_ANIO+'</h3>'
     +'<span class="hint">Lista entregada en la RDC del '+(RUTA_RDC[pais]||[])[o-1]+'</span></div><div class="sec-b">'
     +'<div style="font-size:12px;color:var(--t2);margin-bottom:10px">Desarrollas <b>'+enOlas+'</b> m&eacute;dicos B1 y B2 en '+RUTA_ANIO
-    +' ('+RUTA_CUPO+' nuevos por ola)'+(res?'; <b>'+res+'</b> quedan en reserva':'')+'. Durante su ola el m&eacute;dico sube a frecuencia F2. '
+    +' ('+RUTA_CUPO+' nuevos por ola)'+(res?'; <b>'+res+'</b> quedan en reserva':'')+(excl.length?'; <b>'+excl.length+'</b> marcado'+(excl.length===1?'':'s')+' como no aplica':'')+'. Durante su ola el m&eacute;dico sube a frecuencia F2. '
     +'Las visitas se registran en el CRM; el resultado se mide con registros de la Cuponera y Close Up.</div>'
     +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px">'
     +S.pasos.map(function(p){
@@ -4340,14 +4394,29 @@ function renderRuta(){
     }).join('')+'</div></div></div>';
   if(!L.length){
     h+='<div class="sec"><div class="sec-b" style="color:var(--t2);font-size:12px">Sin m&eacute;dicos nuevos en esta ola. Usa el tiempo para repetir a los que quedaron con se&ntilde;al en olas anteriores.</div></div>';
-    B.innerHTML=h;return;
+    h+=rutaPedidoHTML();B.innerHTML=h;return;
   }
-  h+='<table class="ptab" style="margin-bottom:14px"><thead><tr>'
-    +['Médico','Seg. · Tier','Rx capt.','Ancla','MM por ciclo','En su plan '+RUTA_ANIO,''].map(function(x,i){
-      return '<th style="text-align:'+(i===2?'right':'left')+'">'+x+'</th>';}).join('')+'</tr></thead><tbody>'
+  /* Agenda con fechas: lo que ya tiene día puesto en los planes y mesas */
+  var AG=[],mesasVistas={};
+  L.forEach(function(d){
+    var F=rutaFechas(d,o);
+    if(F.oo&&F.oo.fecha)AG.push([F.oo.fecha,'One to one',d.n]);
+    if(F.al&&F.al.fecha)AG.push([F.al.fecha,(d.seg==='B1'?'Almuerzo':'Coffee break')+' en consultorio',d.n]);
+    [F.ap,F.ci].forEach(function(m){if(m&&m.fecha){(mesasVistas[m.id]=mesasVistas[m.id]||{m:m,n:[]}).n.push(d.n);}});
+  });
+  Object.keys(mesasVistas).forEach(function(id){var x=mesasVistas[id];AG.push([x.m.fecha,x.m.tema,x.n.length+' de tus médicos']);});
+  AG.sort(function(a,b){return a[0]<b[0]?-1:a[0]>b[0]?1:0;});
+  h+='<div class="sec"><div class="sec-h"><h3>Mi agenda de la ola</h3><span class="hint">Lo que ya tiene fecha. Las visitas van por semana (arriba) y se registran en el CRM</span></div><div class="sec-b">'
+    +(AG.length?'<table class="ptab">'+th(['Fecha','Actividad','Médico'])+'<tbody>'+AG.map(function(r){
+        var pas=r[0]<hoy2;
+        return '<tr'+(pas?' style="color:var(--t3)"':'')+'><td style="text-align:left;white-space:nowrap;font-weight:700">'+rutaF(r[0])+(r[0]===hoy2?' &middot; hoy':'')+'</td><td style="text-align:left">'+esc(r[1])+'</td><td style="text-align:left">'+esc(r[2])+'</td></tr>';
+      }).join('')+'</tbody></table>'
+      :'<div style="font-size:12px;color:var(--t2)">Todav&iacute;a no hay nada con fecha. Aplica la plantilla y aqu&iacute; aparecen el one to one, el almuerzo y los eventos de cada m&eacute;dico.</div>')
+    +'</div></div>';
+  h+='<table class="ptab" style="margin-bottom:14px">'+th(['Médico','Seg. · Tier','Rx capt.','Ancla','MM por ciclo','En su plan '+RUTA_ANIO,''],[2])+'<tbody>'
     +L.map(function(d){
-      var k=key(d),info=RUTA_M[k],e=rutaEstado(d,o),an=rutaAncla(d),mm=rutaMM(d,info),kq=jsq(k);
-      return '<tr><td style="text-align:left"><a style="cursor:pointer;font-weight:700;color:var(--azul)" onclick="irPlan(\''+kq+'\')">'+esc(d.n)+'</a>'
+      var k=key(d),info=RUTA_M[k],e=rutaEstado(d,o),an=rutaAncla(d),mm=rutaMM(d,info),kq=jsq(k),ab=!!RUTA_OPEN[k];
+      var fila='<tr><td style="text-align:left"><a style="cursor:pointer;font-weight:700;color:var(--azul)" onclick="irPlan(\''+kq+'\')">'+esc(d.n)+'</a>'
         +'<div style="font-size:10.5px;color:var(--t3)">'+esc(d.esp)+' &middot; '+esc(d.ciudad||'sin ciudad')+' &middot; sede '+esc(rutaSede(d))+'</div></td>'
         +'<td style="text-align:left;white-space:nowrap">'+sgPill(d)+'<span class="tier tT'+d.tier.replace('TIER ','')+'">'+d.tier.replace('TIER ','T')+'</span>'
         +'<div style="font-size:10.5px;color:var(--t3)">'+esc(d.patron)+'</div></td>'
@@ -4359,10 +4428,51 @@ function renderRuta(){
           +rutaChip(!!e.mm,'MM'+(e.mm?' '+num(e.mm.cant)+' '+esc(mmProd(e.mm)):''))
           +rutaChip(e.alm,'Almuerzo')
           +rutaChip(e.mesas.length,'Grupo'+(e.mesas.length?' ('+e.mesas.length+')':''))+'</td>'
-        +'<td style="text-align:right;white-space:nowrap">'+(e.ap
-          ?'<span style="font-size:10.5px;color:var(--ok);font-weight:700">&#10003; Plantilla aplicada</span>'
-          :'<button class="btn btn-s" onclick="rutaAplicar(\''+kq+'\')">Aplicar plantilla</button>')+'</td></tr>';
+        +'<td style="text-align:right;white-space:nowrap">'
+          +(e.ap?'<span style="font-size:10.5px;color:var(--ok);font-weight:700;margin-right:6px">&#10003; Plantilla</span>'
+                :'<button class="btn btn-p" style="margin:2px" onclick="rutaAplicar(\''+kq+'\')">Aplicar plantilla</button>')
+          +'<button class="btn btn-s" style="margin:2px" onclick="rutaVer(\''+kq+'\')">'+(ab?'Ocultar fechas':'Ver fechas')+'</button>'
+          +'<button class="btn btn-s" style="margin:2px" title="Sacarlo de la ruta y reponerlo con el siguiente" onclick="rutaExcluir(\''+kq+'\')">No aplica</button></td></tr>';
+      if(!ab)return fila;
+      var F=rutaFechas(d,o),P=F.S.pasos;
+      function paso(i){return P[i]?rutaFmt(P[i].w):'';}
+      function inp(tipo,x,sug){
+        return x?'<input type="date" value="'+esc(x.fecha||'')+'" onchange="rutaFecha(\''+kq+'\',\''+tipo+'\','+o+',this.value)" style="font-size:12px;padding:3px 6px">'
+          :'<span style="color:var(--t3)">se agenda al aplicar la plantilla (sugerido '+rutaF(sug)+')</span>';
+      }
+      function ev(m,sug){return m?('<b>'+rutaF(m.fecha)+'</b> &middot; <a style="cursor:pointer;text-decoration:underline" onclick="irMesa(\''+jsq(m.id)+'\')">'+esc(m.sede||'ver grupo')+'</a>')
+        :(sug?'<span style="color:var(--t3)">sin grupo todav&iacute;a (sugerido '+rutaF(sug)+')</span>':'');}
+      var filas=[['Visita de arranque',paso(0)+' &middot; se registra en el CRM'],
+        ['One to one',inp('oo',F.oo,F.S.oo)],
+        [(d.seg==='B1'?'Almuerzo':'Coffee break')+' en consultorio',inp('alm',F.al,F.S.alm)],
+        ['Visita de conteo',paso(3)+' &middot; se registra en el CRM'],
+        ['Evento de apertura',ev(F.ap,F.S.ap)]];
+      if(o<5)filas.push(['Revisita posevento',paso(5)+' &middot; se registra en el CRM'],['Taller de cierre',ev(F.ci,F.S.ci)],['Visita de cierre',paso(7)+' &middot; se registra en el CRM']);
+      else filas.push(['Visita de cierre y conteo',paso(5)+' &middot; se registra en el CRM']);
+      return fila+'<tr><td colspan="7" style="text-align:left;background:var(--bg);padding:10px 16px">'
+        +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 18px;font-size:12px">'
+        +filas.map(function(r,i){return '<div><span style="color:var(--t3);font-weight:700">'+(i+1)+'. '+r[0]+':</span> '+r[1]+'</div>';}).join('')
+        +'</div></td></tr>';
     }).join('')+'</tbody></table>';
+  /* Suplentes: los siguientes de la lista, para reponer a quien no aplica */
+  var SU=rutaSuplentes(mr,o);
+  h+='<div class="sec"><div class="sec-h"><h3>Suplentes para completar los '+RUTA_CUPO+'</h3><span class="hint">Si marcas &laquo;No aplica&raquo;, entra solo el siguiente de la lista. Aqu&iacute; puedes elegir t&uacute; a cu&aacute;l traer</span></div><div class="sec-b">'
+    +(SU.length?'<table class="ptab">'+th(['Médico','Seg. · Tier','Rx capt.','Ancla','Hoy está en',''],[2])+'<tbody>'+SU.map(function(d){
+        var k=key(d),i=RUTA_M[k];
+        return '<tr><td style="text-align:left"><a style="cursor:pointer;font-weight:700;color:var(--azul)" onclick="irPlan(\''+jsq(k)+'\')">'+esc(d.n)+'</a>'
+          +'<div style="font-size:10.5px;color:var(--t3)">'+esc(d.esp)+' &middot; '+esc(d.ciudad||'sin ciudad')+'</div></td>'
+          +'<td style="text-align:left;white-space:nowrap">'+sgPill(d)+'<span class="tier tT'+d.tier.replace('TIER ','')+'">'+d.tier.replace('TIER ','T')+'</span></td>'
+          +'<td style="text-align:right">'+rutaCapt(d).toFixed(1)+'</td><td style="text-align:left;font-weight:700">'+esc(rutaAncla(d).n)+'</td>'
+          +'<td style="text-align:left">'+(i.ola>RUTA_OLAS?'Reserva':'Ola '+i.ola)+'</td>'
+          +'<td style="text-align:right"><button class="btn btn-s" onclick="rutaSubir(\''+jsq(k)+'\','+o+')">Traer a la Ola '+o+'</button></td></tr>';
+      }).join('')+'</tbody></table>'
+      :'<div style="font-size:12px;color:var(--t2)">No quedan m&eacute;dicos elegibles despu&eacute;s de esta ola en tu panel.</div>')
+    +(excl.length?'<div style="margin-top:12px;font-size:12px"><b>Marcados como no aplica:</b>'+excl.map(function(d){
+        var i=RUTA_M[key(d)];
+        return '<div style="padding:5px 0;border-bottom:1px solid var(--ln)">'+esc(d.n)+(i.motivo?' <span style="color:var(--t3)">&middot; '+esc(i.motivo)+'</span>':'')
+          +' <a style="cursor:pointer;text-decoration:underline;margin-left:8px" onclick="rutaReincorporar(\''+jsq(key(d))+'\')">Reincorporar</a></div>';
+      }).join('')+'</div>':'')
+    +'</div></div>';
   var sedes={};L.forEach(function(d){(sedes[rutaSede(d)]=sedes[rutaSede(d)]||[]).push(d);});
   h+='<div class="sec"><div class="sec-h"><h3>Grupos cerrados por sede</h3><span class="hint">Una sola mesa por sede: cada visitador suma ah&iacute; a sus m&eacute;dicos de la ola</span></div><div class="sec-b">'
     +Object.keys(sedes).sort(function(a,b){return sedes[b].length-sedes[a].length;}).map(function(s){
@@ -4403,7 +4513,7 @@ function rutaPedido(){
       cs.forEach(function(c){var n=(c===10&&!mmEnRuta(v))?mmLatasC10(v,pais):num(v.cant);if(n)suma(pais,c,mmProd(v),n,false);});
       return;
     }
-    var info=RUTA_M[k];if(!info||info.ola>RUTA_OLAS)return;
+    var info=RUTA_M[k];if(!info||!rutaEn(info.ola))return;
     var L=rutaMM(d,info);if(!L.length)return;
     nRuta++;
     var o=info.ola;(o<5?[2*o-1,2*o]:[9]).forEach(function(c){L.forEach(function(x){suma(pais,c,x.p,x.c,true);});});
@@ -4445,6 +4555,7 @@ function rutaPedidoHTML(){
 function bannerRuta(d){
   if(ANIO_PLAN!==RUTA_ANIO||d.contacto)return '';
   var info=RUTA_M[key(d)];if(!info)return '';
+  if(info.excl)return '<div class="sec"><div class="sec-b" style="font-size:12px;color:var(--t2)"><b>Ruta B1&middot;B2:</b> marcado como no aplica'+(info.motivo?' ('+esc(info.motivo)+')':'')+'. <a style="cursor:pointer;text-decoration:underline" onclick="rutaReincorporar(\''+jsq(key(d))+'\');DRAFT=null;renderDetalle()">Reincorporar</a></div></div>';
   if(info.ola>RUTA_OLAS)return '<div class="sec"><div class="sec-b" style="font-size:12px;color:var(--t2)"><b>Ruta B1&middot;B2:</b> en reserva. Entra a una ola si se libera un cupo.</div></div>';
   var S=rutaPasos(d.pais,info.ola),an=rutaAncla(d);
   return '<div class="sec"><div class="sec-b" style="font-size:12px;color:var(--t2)"><b>Ruta B1&middot;B2:</b> Ola '+info.ola+' &middot; ciclos '+rutaCiclos(info.ola)
@@ -4457,10 +4568,10 @@ function exportRuta(){
   rutaCalc();
   var H=['Ola','Ciclos','Médico','Especialidad','Ciudad','Sede del grupo','Segmento','Tier','Patrón','Rx capturable','Producto ancla','MM por ciclo','Plantilla aplicada','One to one','Almuerzo / coffee break'];
   var R=DATA.filter(function(d){return d.mr===mr&&rutaOla(key(d));})
-    .sort(function(a,b){return rutaOla(key(a))-rutaOla(key(b))||rutaCapt(b)-rutaCapt(a);})
+    .sort(function(a,b){var x=rutaOla(key(a)),y=rutaOla(key(b));return (x<0?99:x)-(y<0?99:y)||rutaCapt(b)-rutaCapt(a);})
     .map(function(d){
-      var k=key(d),info=RUTA_M[k],o=info.ola,en=o<=RUTA_OLAS,e=en?rutaEstado(d,o):null;
-      return [en?o:'Reserva',en?rutaCiclos(o):'',d.n,d.esp,d.ciudad||'',rutaSede(d),d.seg,d.tier,d.patron,
+      var k=key(d),info=RUTA_M[k],o=info.ola,en=rutaEn(o),e=en?rutaEstado(d,o):null;
+      return [en?o:(o<0?'No aplica':'Reserva'),en?rutaCiclos(o):'',d.n,d.esp,d.ciudad||'',rutaSede(d),d.seg,d.tier,d.patron,
         Math.round(rutaCapt(d)*10)/10,rutaAncla(d).n,rutaMMtxt(rutaMM(d,info)),
         e&&e.ap?'Sí':'No',e&&e.oo.length?e.oo[0].fecha:'',e&&e.alm?'Sí':'No'];
     });
